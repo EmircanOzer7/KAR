@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kar Küreme 3D</title>
+<meta name="claude:search" content="3D kar küreme oyunu. Oyuncu bahçedeki karı küreyip kızağa boşaltır, para kazanır ve küreğini geliştirir. Snow shoveling game.">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--panel:#fffffff0;--ink:#17324d;--accent:#e4572e;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--panel:#16263af0;--ink:#e8f1fa}}
+:root[data-theme="dark"]{color-scheme:dark;--panel:#16263af0;--ink:#e8f1fa}
+html,body{margin:0;height:100%;overflow:hidden;background:#a9c9e6}
+body{font-family:'Baloo 2',system-ui,sans-serif;color:var(--ink);user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;touch-action:none}
+.hud{position:fixed;left:10px;right:10px;display:flex;gap:8px;pointer-events:none}
+#top{top:calc(10px + env(safe-area-inset-top,0px));flex-wrap:wrap}
+#shop{bottom:calc(10px + env(safe-area-inset-bottom,0px));justify-content:center}
+.box{background:var(--panel);border-radius:14px;padding:6px 12px;font-weight:800}
+button{font:600 14px 'Baloo 2',system-ui,sans-serif;pointer-events:auto;border:0;border-radius:14px;padding:8px 6px;background:var(--panel);color:var(--ink);flex:1;max-width:150px;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible{outline:3px solid var(--accent)}
+#msg{position:fixed;top:24%;left:0;right:0;text-align:center;pointer-events:none}
+#msg span{background:var(--accent);color:var(--on);padding:8px 16px;border-radius:14px;font-weight:800;display:inline-block}
+#msg span:empty{display:none}
+</style>
+</head>
+<body>
+<div class="hud" id="top">
+ <div class="box">💰 <span id="coin">0</span></div>
+ <div class="box">Kürek <span id="load">0/60</span></div>
+ <div class="box">Temizlik %<span id="pct">0</span></div>
+ <div class="box">Seviye <span id="lvl">1</span></div>
+</div>
+<div id="msg"><span id="m">Sürükle veya WASD ile yürü</span></div>
+<div class="hud" id="shop"><button id="w"></button><button id="c"></button><button id="s"></button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let save={coins:0,level:1,w:0,c:0,s:0};
+try{Object.assign(save,JSON.parse(localStorage.getItem('kar3d')||'{}'))}catch(e){}
+const store=()=>{try{localStorage.setItem('kar3d',JSON.stringify(save))}catch(e){}};
+
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;
+document.body.prepend(R.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0xa9c9e6);scene.fog=new THREE.Fog(0xa9c9e6,30,65);
+const cam=new THREE.PerspectiveCamera(50,1,.1,200);
+function resize(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?65:50;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+scene.add(new THREE.HemisphereLight(0xdfefff,0x56667a,.75));
+const sun=new THREE.DirectionalLight(0xfff0d8,.7);
+sun.position.set(10,20,8);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20});
+sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function mesh(g,c,x,y,z,p=scene){const m=new THREE.Mesh(g,mat(c));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;p.add(m);return m}
+const box=(w,h,d,c,x,y,z,p)=>mesh(new THREE.BoxGeometry(w,h,d),c,x,y,z,p);
+const cyl=(a,b,h,c,x,y,z,p,n=10)=>mesh(new THREE.CylinderGeometry(a,b,h,n),c,x,y,z,p);
+
+box(90,.2,90,0xdce8f3,0,-.3,0);
+box(20,.2,20,0x6d737d,0,-.1,0);
+// ev
+box(7,3.5,4,0xc4573f,-3,1.75,-14.5);
+cyl(0,5.4,2.4,0xf4f8fc,-3,4.7,-14.5,scene,4).rotation.y=Math.PI/4;
+box(1.1,2,.1,0x5a3a28,-3,1,-12.45);
+[-5,-1].forEach(x=>box(1.2,1,.1,0xffd36b,x,2,-12.45));
+// çamlar
+[[-13,-9],[-14,0],[-13,8],[13,-8],[14,2],[13,10],[6,-14],[10,-13]].forEach(([x,z])=>{
+ cyl(.25,.3,1,0x6b4a32,x,.5,z);
+ [0,1,2].forEach(i=>cyl(0,1.6-i*.35,1.5,0x2f6b52,x,1.6+i*.8,z,scene,8))});
+// çit
+for(let i=-10.5;i<=10.5;i+=1.5){[-11,11].forEach(x=>box(.2,.9,.2,0x8a6242,x,.4,i));box(.2,.9,.2,0x8a6242,i,.4,-11)}
+// kızak (boşaltma alanı)
+const DZ=13;
+const ring=mesh(new THREE.RingGeometry(2,2.4,32),0xe4572e,0,-.15,DZ);ring.rotation.x=-Math.PI/2;
+box(2.6,.8,1.6,0xe4572e,0,.5,DZ+1.3);
+[-1,1].forEach(x=>box(.15,.15,2.4,0x333a45,x,.05,DZ+1.3));
+
+// kar
+const N=40,CS=.5,TOTAL=N*N;
+const snow=new THREE.InstancedMesh(new THREE.BoxGeometry(CS,1,CS),mat(0xf7fbff),TOTAL);
+snow.receiveShadow=true;scene.add(snow);
+let has=[],left=0,load=0,done=false;
+const d=new THREE.Object3D();
+const cx=i=>(i%N+.5)*CS-10,cz=i=>(Math.floor(i/N)+.5)*CS-10;
+function setCell(i,h){d.position.set(cx(i),h/2,cz(i));d.scale.set(h?1:0,h||.001,h?1:0);d.updateMatrix();snow.setMatrixAt(i,d.matrix);snow.instanceMatrix.needsUpdate=true}
+function newSnow(){
+ const p=Math.random()*9;
+ for(let i=0;i<TOTAL;i++){has[i]=true;setCell(i,.3+.12*Math.sin(cx(i)*.6+p)*Math.cos(cz(i)*.5+p)+Math.random()*.05)}
+ left=TOTAL;done=false}
+newSnow();
+
+// karakter
+const P=new THREE.Group();scene.add(P);P.position.set(0,0,11);
+const legs=[-.2,.2].map(x=>box(.22,.6,.25,0x2b3648,x,.3,0,P));
+cyl(.35,.45,.9,0x1f6fb2,0,1.05,0,P);
+mesh(new THREE.SphereGeometry(.3,14,12),0xf0bd96,0,1.75,0,P);
+cyl(.1,.32,.4,0xe4572e,0,2.08,0,P);
+mesh(new THREE.SphereGeometry(.11,8,8),0xffffff,0,2.32,0,P);
+const handle=box(.09,.09,1.2,0x8a6242,0,.7,.7,P);handle.rotation.x=.45;
+const blade=box(1,.55,.12,0xffb020,0,.3,1.25,P);
+const pile=mesh(new THREE.SphereGeometry(.5,12,8),0xffffff,0,0,1.65,P);
+
+// yağan kar
+const fp=new Float32Array(1800);
+for(let i=0;i<600;i++)fp.set([Math.random()*40-20,Math.random()*14,Math.random()*40-20],i*3);
+const fg=new THREE.BufferGeometry();fg.setAttribute('position',new THREE.BufferAttribute(fp,3));
+scene.add(new THREE.Points(fg,new THREE.PointsMaterial({color:0xffffff,size:.09})));
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const keys={};let joy=null,jx=0,jz=0;
+addEventListener('keydown',e=>keys[e.code]=true);
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+const cv=R.domElement;
+cv.onpointerdown=e=>{joy={x:e.clientX,y:e.clientY,id:e.pointerId};cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(joy&&e.pointerId===joy.id){jx=(e.clientX-joy.x)/50;jz=(e.clientY-joy.y)/50}};
+cv.onpointerup=cv.onpointercancel=()=>{joy=null;jx=jz=0};
+
+const width=()=>1.4+.45*save.w,cap=()=>60+50*save.c,speed=()=>4.5+.9*save.s;
+const names={w:'Geniş kürek',c:'Büyük kürek',s:'Hızlı bot'};
+const cost=k=>Math.round(60*Math.pow(1.8,save[k]));
+for(const k in names)$(k).onclick=()=>{
+ if(done)return;
+ if(save[k]<5&&save.coins>=cost(k)){save.coins-=cost(k);save[k]++;store();say(names[k]+' alındı')}
+ $(k).blur()};
+let msgT=4;
+function say(t,sec=2){$('m').textContent=t;msgT=sec}
+$('m').onclick=()=>{if(done){save.level++;store();newSnow();$('m').style.cursor='';say('Yeni kar yağdı!')}};
+
+let last=performance.now(),sell=0,t=0;
+function tick(now){
+ const dt=Math.min((now-last)/1000,.05);last=now;
+ let x=jx+(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+ let z=jz+(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+ const l=Math.hypot(x,z);
+ if(l>.15){
+  const k=Math.min(l,1)/l,v=speed()*(1-.25*load/cap());
+  x*=k;z*=k;
+  P.position.x=Math.max(-10,Math.min(10,P.position.x+x*v*dt));
+  P.position.z=Math.max(-10,Math.min(14,P.position.z+z*v*dt));
+  const a=Math.atan2(x,z),df=Math.atan2(Math.sin(a-P.rotation.y),Math.cos(a-P.rotation.y));
+  P.rotation.y+=df*Math.min(1,dt*12);
+  t+=dt*11;
+ }
+ legs.forEach((g,i)=>g.rotation.x=l>.15?Math.sin(t+i*Math.PI)*.6:0);
+ const W=width(),C=cap(),fx=Math.sin(P.rotation.y),fz=Math.cos(P.rotation.y);
+ blade.scale.x=W;
+ for(let i=0;i<TOTAL;i++){
+  if(!has[i])continue;
+  const dx=cx(i)-P.position.x,dz=cz(i)-P.position.z,f=dx*fx+dz*fz;
+  if(f<0||f>1.7||Math.abs(dx*fz-dz*fx)>W/2)continue;
+  if(load>=C){if(msgT<=0&&!done)say('Kürek dolu! Turuncu kızağa boşalt');break}
+  has[i]=false;left--;load++;setCell(i,0);
+ }
+ if(load>0&&Math.hypot(P.position.x,P.position.z-DZ)<2.6){
+  sell+=C*1.5*dt;
+  const n=Math.min(load,Math.floor(sell));
+  sell-=n;load-=n;save.coins+=n*.5*save.level;
+  if(!load)store();
+ }
+ const pct=Math.floor((TOTAL-left)/TOTAL*100);
+ if(!done&&pct>=97){
+  done=true;for(let i=0;i<TOTAL;i++)if(has[i]){has[i]=false;setCell(i,0)}
+  left=0;save.coins+=100*save.level;store();
+  $('m').style.cssText='pointer-events:auto;cursor:pointer';
+  say('Bahçe tertemiz! Sonraki seviye için dokun',1e9);
+ }
+ if(!done)$('m').style.pointerEvents='none';
+ msgT-=dt;if(msgT<=0)$('m').textContent='';
+ pile.visible=load>0;
+ const f=load/C;pile.scale.set(W*(.3+.6*f),.2+f,.4+f*.6);pile.position.y=.1+f*.2;
+ if(!calm){for(let i=1;i<1800;i+=3){fp[i]-=dt*1.4;if(fp[i]<0)fp[i]=14}fg.attributes.position.needsUpdate=true}
+ cam.position.set(P.position.x*.7,11,P.position.z+10);
+ cam.lookAt(P.position.x*.7,0,P.position.z-1);
+ $('coin').textContent=Math.floor(save.coins);$('load').textContent=load+'/'+C;
+ $('pct').textContent=done?100:pct;$('lvl').textContent=save.level;
+ for(const k in names){const max=save[k]>=5,b=$(k);const s=names[k]+(max?' (tam)':' 💰'+cost(k));if(b.textContent!==s)b.textContent=s;b.disabled=max||save.coins<cost(k)}
+ R.render(scene,cam);requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
